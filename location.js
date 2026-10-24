@@ -1,438 +1,343 @@
 
 "use strict";
 
-// ---------- HTML elements ----------
-const locationInput = document.getElementById("locationInput");
-const searchLocationBtn = document.getElementById("searchLocationBtn");
-const currentLocationBtn = document.getElementById("currentLocationBtn");
-const locationMessage = document.getElementById("locationMessage");
-const locationDetails = document.getElementById("locationDetails");
+const $ = (id) => document.getElementById(id);
 
-const locationName = document.getElementById("locationName");
-const locationCoordinates = document.getElementById("locationCoordinates");
-const locationEcoTip = document.getElementById("locationEcoTip");
-const locationTemperature = document.getElementById("locationTemperature");
-const locationHumidity = document.getElementById("locationHumidity");
-const locationAQI = document.getElementById("locationAQI");
+const form = $("ecoSearchForm");
+const input = $("locationInput");
+const message = $("locationMessage");
+const details = $("locationDetails");
+const searchBtn = $("searchLocationBtn");
+const locationBtn = $("currentLocationBtn");
 
-// Additional dashboard fields
-const locationPM25 = document.getElementById("locationPM25");
-const locationPM10 = document.getElementById("locationPM10");
-const locationWind = document.getElementById("locationWind");
-const locationFeelsLike = document.getElementById("locationFeelsLike");
-const aqiDescription = document.getElementById("aqiDescription");
+let requestId = 0;
 
-const ecoSearchForm = document.getElementById("ecoSearchForm");
-
-// Prevent multiple simultaneous requests from the same button
-let requestNumber = 0;
-
-// ---------- Search for a city ----------
-ecoSearchForm.addEventListener("submit", function (event) {
-    event.preventDefault();
-    searchLocation();
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  await searchCity();
 });
 
-async function searchLocation() {
-    const query = locationInput.value.trim();
+async function fetchJSON(url) {
+  const response = await fetch(url);
 
-    if (query.length < 2) {
-        showMessage("Please enter at least two characters.", "error");
-        return;
-    }
+  if (!response.ok) {
+    throw new Error(`API error: ${response.status}`);
+  }
 
-    const thisRequest = ++requestNumber;
-    setLoading(true);
-    showMessage("Searching for your location...", "");
-
-    try {
-        const url =
-            "https://geocoding-api.open-meteo.com/v1/search?" +
-            new URLSearchParams({
-                name: query,
-                count: "8",
-                language: "en",
-                format: "json"
-            });
-
-        const response = await fetch(url);
-
-        if (!response.ok) {
-            throw new Error("Could not search for this location.");
-        }
-
-        const data = await response.json();
-
-        // Ignore an older response if a newer search has started
-        if (thisRequest !== requestNumber) return;
-
-        if (!data.results || data.results.length === 0) {
-            showMessage(
-                "No matching location found. Try a city name, such as Srikakulam, India.",
-                "error"
-            );
-            return;
-        }
-
-        let selectedLocation = data.results[0];
-
-        // If several places match, allow the user to choose
-        if (data.results.length > 1) {
-            const choices = data.results.map((place, index) => {
-                const area = [place.admin1, place.country]
-                    .filter(Boolean)
-                    .join(", ");
-
-                return `${index + 1}. ${place.name} (${area})`;
-            });
-
-            const answer = window.prompt(
-                "Choose a location by entering its number:\n\n" +
-                choices.join("\n") +
-                "\n\nEnter 1 for the first result.",
-                "1"
-            );
-
-            if (answer === null) {
-                showMessage("Location selection cancelled.", "");
-                return;
-            }
-
-            const selectedIndex = Number(answer) - 1;
-
-            if (
-                !Number.isInteger(selectedIndex) ||
-                selectedIndex < 0 ||
-                selectedIndex >= data.results.length
-            ) {
-                showMessage("Invalid choice. Please search again.", "error");
-                return;
-            }
-
-            selectedLocation = data.results[selectedIndex];
-        }
-
-        await loadEnvironmentalData(
-            selectedLocation.latitude,
-            selectedLocation.longitude,
-            formatLocationName(selectedLocation),
-            thisRequest
-        );
-    } catch (error) {
-        if (thisRequest === requestNumber) {
-            console.error("Location search error:", error);
-            showMessage(
-                "Unable to search right now. Check your internet connection and try again.",
-                "error"
-            );
-        }
-    } finally {
-        if (thisRequest === requestNumber) {
-            setLoading(false);
-        }
-    }
+  return response.json();
 }
 
-// ---------- Use the device's current location ----------
-currentLocationBtn.addEventListener("click", function () {
-    if (!navigator.geolocation) {
-        showMessage(
-            "Your browser does not support location services.",
-            "error"
-        );
-        return;
-    }
+async function searchCity() {
+  const query = input.value.trim();
 
-    const thisRequest = ++requestNumber;
+  if (query.length < 2) {
+    showMessage("Enter a valid city name.", "error");
+    return;
+  }
 
-    showMessage("Requesting your current location...", "");
-    setLoading(true);
+  const id = ++requestId;
+  setLoading(true);
+  showMessage("Searching for location...");
 
-    navigator.geolocation.getCurrentPosition(
-        async function (position) {
-            if (thisRequest !== requestNumber) return;
-
-            const latitude = position.coords.latitude;
-            const longitude = position.coords.longitude;
-
-            await loadEnvironmentalData(
-                latitude,
-                longitude,
-                "Your Current Location",
-                thisRequest
-            );
-
-            if (thisRequest === requestNumber) {
-                setLoading(false);
-            }
-        },
-        function (error) {
-            if (thisRequest !== requestNumber) return;
-
-            let message = "Could not get your location.";
-
-            if (error.code === error.PERMISSION_DENIED) {
-                message =
-                    "Location permission was denied. Allow location access in your browser settings.";
-            } else if (error.code === error.POSITION_UNAVAILABLE) {
-                message =
-                    "Your current location is unavailable. Try searching for a city instead.";
-            } else if (error.code === error.TIMEOUT) {
-                message =
-                    "The location request timed out. Please try again.";
-            }
-
-            showMessage(message, "error");
-            setLoading(false);
-        },
-        {
-            enableHighAccuracy: false,
-            timeout: 15000,
-            maximumAge: 300000
-        }
+  try {
+    const url = new URL(
+      "https://geocoding-api.open-meteo.com/v1/search"
     );
+
+    url.search = new URLSearchParams({
+      name: query,
+      count: "10",
+      language: "en",
+      format: "json"
+    });
+
+    const result = await fetchJSON(url);
+
+    if (id !== requestId) return;
+
+    if (!result.results?.length) {
+      showMessage(
+        "Location not found. Include the state and country.",
+        "error"
+      );
+      return;
+    }
+
+    // Prefer an unambiguous city. If there are multiple matches,
+    // ask the user to refine the search instead of guessing.
+    if (result.results.length > 1) {
+      showMessage(
+        "Multiple locations found. Enter the city, state and country, " +
+        "for example: Hyderabad, Telangana, India.",
+        "error"
+      );
+      return;
+    }
+
+    const place = result.results[0];
+
+    await loadData(
+      place.latitude,
+      place.longitude,
+      [place.name, place.admin1, place.country]
+        .filter(Boolean)
+        .filter((v, i, a) => a.indexOf(v) === i)
+        .join(", "),
+      id
+    );
+  } catch (error) {
+    if (id === requestId) {
+      console.error(error);
+      showMessage("Unable to search. Check your internet connection.", "error");
+    }
+  } finally {
+    if (id === requestId) setLoading(false);
+  }
+}
+
+locationBtn.addEventListener("click", () => {
+  if (!navigator.geolocation) {
+    showMessage("Geolocation is not supported by this browser.", "error");
+    return;
+  }
+
+  const id = ++requestId;
+  setLoading(true);
+  showMessage("Getting your device location...");
+
+  navigator.geolocation.getCurrentPosition(
+    async (position) => {
+      if (id !== requestId) return;
+
+      try {
+        await loadData(
+          position.coords.latitude,
+          position.coords.longitude,
+          "Your Current Location",
+          id
+        );
+      } finally {
+        if (id === requestId) setLoading(false);
+      }
+    },
+    (error) => {
+      if (id !== requestId) return;
+
+      showMessage(
+        error.code === 1
+          ? "Location permission denied. Search for a city instead."
+          : "Could not obtain your location. Please try again.",
+        "error"
+      );
+      setLoading(false);
+    },
+    {
+      enableHighAccuracy: true,
+      timeout: 20000,
+      maximumAge: 60000
+    }
+  );
 });
 
-// ---------- Load weather and air quality ----------
-async function loadEnvironmentalData(
-    latitude,
-    longitude,
-    name,
-    thisRequest
-) {
-    try {
-        showMessage("Loading weather and air-quality data...", "");
+async function loadData(latitude, longitude, name, id) {
+  setLoading(true);
+  details.hidden = true;
+  showMessage("Fetching environmental data...");
 
-        const weatherUrl =
-            "https://api.open-meteo.com/v1/forecast?" +
-            new URLSearchParams({
-                latitude: String(latitude),
-                longitude: String(longitude),
-                current: [
-                    "temperature_2m",
-                    "relative_humidity_2m",
-                    "apparent_temperature",
-                    "weather_code",
-                    "wind_speed_10m"
-                ].join(","),
-                timezone: "auto"
-            });
+  const weatherUrl = new URL(
+    "https://api.open-meteo.com/v1/forecast"
+  );
 
-        const airQualityUrl =
-            "https://air-quality-api.open-meteo.com/v1/air-quality?" +
-            new URLSearchParams({
-                latitude: String(latitude),
-                longitude: String(longitude),
-                current: [
-                    "us_aqi",
-                    "pm2_5",
-                    "pm10"
-                ].join(","),
-                timezone: "auto"
-            });
+  weatherUrl.search = new URLSearchParams({
+    latitude: String(latitude),
+    longitude: String(longitude),
+    current: [
+      "temperature_2m",
+      "relative_humidity_2m",
+      "apparent_temperature",
+      "wind_speed_10m"
+    ].join(","),
+    temperature_unit: "celsius",
+    wind_speed_unit: "kmh",
+    timezone: "auto"
+  });
 
-        // Load both services independently so one can still display if
-        // the other service is temporarily unavailable.
-        const results = await Promise.allSettled([
-            fetch(weatherUrl).then(checkResponse),
-            fetch(airQualityUrl).then(checkResponse)
-        ]);
+  const airUrl = new URL(
+    "https://air-quality-api.open-meteo.com/v1/air-quality"
+  );
 
-        if (thisRequest !== requestNumber) return;
+  airUrl.search = new URLSearchParams({
+    latitude: String(latitude),
+    longitude: String(longitude),
+    current: "us_aqi,pm2_5,pm10",
+    timezone: "auto"
+  });
 
-        const weatherResult = results[0];
-        const airResult = results[1];
+  try {
+    const [weatherResult, airResult] = await Promise.allSettled([
+      fetchJSON(weatherUrl),
+      fetchJSON(airUrl)
+    ]);
 
-        const weather = weatherResult.status === "fulfilled"
-            ? weatherResult.value
-            : null;
+    if (id !== requestId) return;
 
-        const air = airResult.status === "fulfilled"
-            ? airResult.value
-            : null;
+    const weather =
+      weatherResult.status === "fulfilled"
+        ? weatherResult.value
+        : null;
 
-        if (!weather && !air) {
-            throw new Error("Both environmental data services failed.");
-        }
+    const air =
+      airResult.status === "fulfilled"
+        ? airResult.value
+        : null;
 
-        renderDashboard(latitude, longitude, name, weather, air);
-
-        if (weather && air) {
-            showMessage("Environmental data loaded successfully.", "success");
-        } else if (weather) {
-            showMessage(
-                "Weather loaded, but air-quality data is temporarily unavailable.",
-                ""
-            );
-        } else {
-            showMessage(
-                "Air quality loaded, but weather data is temporarily unavailable.",
-                ""
-            );
-        }
-    } catch (error) {
-        if (thisRequest === requestNumber) {
-            console.error("Environmental data error:", error);
-            showMessage(
-                "Unable to load environmental data. Please try again later.",
-                "error"
-            );
-        }
+    if (!weather?.current && !air?.current) {
+      throw new Error("Environmental APIs unavailable");
     }
+
+    renderData(latitude, longitude, name, weather, air);
+
+    showMessage(
+      weather?.current && air?.current
+        ? "Data loaded. Check the model timestamps below."
+        : "Only some environmental data is currently available.",
+      "success"
+    );
+  } catch (error) {
+    if (id === requestId) {
+      console.error(error);
+      showMessage("Environmental data unavailable. Try again.", "error");
+    }
+  } finally {
+    if (id === requestId) setLoading(false);
+  }
 }
 
-// ---------- Render the dashboard ----------
-function renderDashboard(latitude, longitude, name, weather, air) {
-    locationName.textContent = name;
+function renderData(latitude, longitude, name, weather, air) {
+  const w = weather?.current;
+  const a = air?.current;
 
-    locationCoordinates.textContent =
-        `Latitude: ${latitude.toFixed(4)} · Longitude: ${longitude.toFixed(4)}`;
+  $("locationName").textContent = name;
 
-    if (weather && weather.current) {
-        const current = weather.current;
+  $("locationCoordinates").textContent =
+    `Latitude: ${latitude.toFixed(5)} | ` +
+    `Longitude: ${longitude.toFixed(5)}`;
 
-        locationTemperature.textContent =
-            formatValue(current.temperature_2m, "°C");
+  $("locationTemperature").textContent =
+    value(w?.temperature_2m, "°C");
 
-        locationHumidity.textContent =
-            formatValue(current.relative_humidity_2m, "%");
+  $("locationHumidity").textContent =
+    value(w?.relative_humidity_2m, "%", 0);
 
-        locationFeelsLike.textContent =
-            formatValue(current.apparent_temperature, "°C");
+  $("locationFeelsLike").textContent =
+    value(w?.apparent_temperature, "°C");
 
-        locationWind.textContent =
-            formatValue(current.wind_speed_10m, "km/h");
-    } else {
-        locationTemperature.textContent = "Unavailable";
-        locationHumidity.textContent = "Unavailable";
-        locationFeelsLike.textContent = "Unavailable";
-        locationWind.textContent = "Unavailable";
-    }
+  $("locationWind").textContent =
+    value(w?.wind_speed_10m, "km/h");
 
-    if (air && air.current) {
-        const currentAir = air.current;
+  $("locationAQI").textContent =
+    value(a?.us_aqi, "", 0);
 
-        locationAQI.textContent = formatValue(currentAir.us_aqi, "");
+  $("locationPM25").textContent =
+    value(a?.pm2_5);
 
-        locationPM25.textContent = formatValue(currentAir.pm2_5, "");
-        locationPM10.textContent = formatValue(currentAir.pm10, "");
+  $("locationPM10").textContent =
+    value(a?.pm10);
 
-        aqiDescription.textContent = currentAir.us_aqi == null
-            ? "US AQI · Unavailable"
-            : `US AQI · ${getAQICategory(currentAir.us_aqi)}`;
-    } else {
-        locationAQI.textContent = "Unavailable";
-        locationPM25.textContent = "Unavailable";
-        locationPM10.textContent = "Unavailable";
-        aqiDescription.textContent = "Air-quality data unavailable";
-    }
+  $("aqiDescription").textContent =
+    Number.isFinite(a?.us_aqi)
+      ? `US AQI · ${aqiCategory(a.us_aqi)}`
+      : "US AQI · Unavailable";
 
-    locationEcoTip.textContent = getEcoTip(weather, air);
+  // Create timestamp labels if they do not already exist.
+  let weatherTime = $("weatherUpdated");
+  if (!weatherTime) {
+    weatherTime = document.createElement("p");
+    weatherTime.id = "weatherUpdated";
+    weatherTime.className = "updated-time";
+    $("locationDetails").appendChild(weatherTime);
+  }
 
-    locationDetails.hidden = false;
+  let airTime = $("airUpdated");
+  if (!airTime) {
+    airTime = document.createElement("p");
+    airTime.id = "airUpdated";
+    airTime.className = "updated-time";
+    $("locationDetails").appendChild(airTime);
+  }
+
+  weatherTime.textContent =
+    `Weather model time: ${w?.time || "Unavailable"}` +
+    (weather?.timezone ? ` (${weather.timezone})` : "");
+
+  airTime.textContent =
+    `Air-quality model time: ${a?.time || "Unavailable"}` +
+    (air?.timezone ? ` (${air.timezone})` : "");
+
+  $("locationEcoTip").textContent = getTip(w, a);
+  details.hidden = false;
 }
 
-// ---------- Format location names ----------
-function formatLocationName(place) {
-    return [
-        place.name,
-        place.admin1,
-        place.country
-    ]
-        .filter(Boolean)
-        .filter((value, index, values) => values.indexOf(value) === index)
-        .join(", ");
+function value(number, unit = "", decimals = 1) {
+  if (
+    number === null ||
+    number === undefined ||
+    !Number.isFinite(number)
+  ) {
+    return "Unavailable";
+  }
+
+  const formatted = number.toFixed(decimals);
+  return unit ? `${formatted} ${unit}` : formatted;
 }
 
-// ---------- Handle missing values ----------
-function formatValue(value, unit) {
-    if (value === null || value === undefined || !Number.isFinite(Number(value))) {
-        return "Unavailable";
-    }
-
-    const formatted = Number(value).toFixed(1);
-    return unit ? `${formatted} ${unit}` : formatted;
+function aqiCategory(aqi) {
+  if (aqi <= 50) return "Good";
+  if (aqi <= 100) return "Moderate";
+  if (aqi <= 150) return "Unhealthy for sensitive groups";
+  if (aqi <= 200) return "Unhealthy";
+  if (aqi <= 300) return "Very unhealthy";
+  return "Hazardous";
 }
 
-// ---------- AQI category ----------
-function getAQICategory(aqi) {
-    if (aqi == null || !Number.isFinite(Number(aqi))) {
-        return "Unavailable";
-    }
+function getTip(weather, air) {
+  const aqi = air?.us_aqi;
+  const pm25 = air?.pm2_5;
+  const temp = weather?.temperature_2m;
 
-    const value = Number(aqi);
+  if (Number.isFinite(aqi) && aqi > 150) {
+    return "The model indicates unhealthy air. Consider reducing strenuous outdoor activity.";
+  }
 
-    if (value <= 50) return "Good";
-    if (value <= 100) return "Moderate";
-    if (value <= 150) return "Unhealthy for Sensitive Groups";
-    if (value <= 200) return "Unhealthy";
-    if (value <= 300) return "Very Unhealthy";
+  if (Number.isFinite(pm25) && pm25 > 35.4) {
+    return "The model indicates elevated PM2.5. Avoid burning waste and limit pollution where possible.";
+  }
 
-    return "Hazardous";
+  if (Number.isFinite(temp) && temp >= 35) {
+    return "It is very hot. Drink water, seek shade and avoid strenuous activity during the hottest hours.";
+  }
+
+  if (Number.isFinite(aqi) && aqi <= 50) {
+    return "The model indicates good air quality. Walk or cycle for short journeys when safe.";
+  }
+
+  return "Save electricity and water, reduce single-use plastics, and choose cleaner transport where practical.";
 }
 
-// ---------- Environment-based tips ----------
-function getEcoTip(weather, air) {
-    const temperature = weather?.current?.temperature_2m;
-    const humidity = weather?.current?.relative_humidity_2m;
-    const windSpeed = weather?.current?.wind_speed_10m;
-    const aqi = air?.current?.us_aqi;
-    const pm25 = air?.current?.pm2_5;
+function showMessage(text, type = "") {
+  message.textContent = text;
+  message.className = "status-message";
 
-    if (aqi != null && aqi > 150) {
-        return "Air quality is unhealthy. Reduce strenuous outdoor activity, especially if you are sensitive to air pollution. Avoid adding smoke or unnecessary emissions.";
-    }
-
-    if (pm25 != null && pm25 > 35.4) {
-        return "Fine-particle pollution is elevated. Avoid burning waste, reduce unnecessary vehicle trips, and consider limiting strenuous outdoor activity.";
-    }
-
-    if (temperature != null && temperature >= 35) {
-        return "It is very hot. Stay hydrated, seek shade, and save electricity by using cooling systems efficiently.";
-    }
-
-    if (humidity != null && humidity < 30) {
-        return "Air humidity is low. Use water carefully, protect plants from drying out, and avoid unnecessary water waste.";
-    }
-
-    if (windSpeed != null && windSpeed >= 25) {
-        return "Wind speeds are high. Secure loose outdoor items and avoid burning leaves or waste, as smoke can spread quickly.";
-    }
-
-    if (aqi != null && aqi <= 50) {
-        return "Air quality is good according to the available model. Consider walking or cycling for short journeys and keep nearby green spaces clean.";
-    }
-
-    return "Help the environment by reducing single-use plastics, saving electricity and water, planting native species, and choosing cleaner transport when possible.";
+  if (type) message.classList.add(type);
 }
 
-// ---------- User interface helpers ----------
-function showMessage(message, type) {
-    locationMessage.textContent = message;
-    locationMessage.className = "status-message";
+function setLoading(loading) {
+  searchBtn.disabled = loading;
+  locationBtn.disabled = loading;
 
-    if (type) {
-        locationMessage.classList.add(type);
-    }
-}
+  searchBtn.textContent =
+    loading ? "Loading..." : "Search Location";
 
-function setLoading(isLoading) {
-    searchLocationBtn.disabled = isLoading;
-    currentLocationBtn.disabled = isLoading;
-
-    searchLocationBtn.textContent = isLoading
-        ? "Loading..."
-        : "Search Location";
-
-    currentLocationBtn.textContent = isLoading
-        ? "Please wait..."
-        : "📍 Use My Location";
-}
-
-function checkResponse(response) {
-    if (!response.ok) {
-        throw new Error(`API request failed with status ${response.status}`);
-    }
-
-    return response.json();
+  locationBtn.textContent =
+    loading ? "Please wait..." : "📍 Use My Location";
 }
